@@ -6,6 +6,7 @@ dolfyn==0.12.3
 envass==0.1.0
 h5py==3.7.0
 matplotlib==3.5.2
+monda==0.2.0
 netCDF4==1.5.8
 numpy==1.19.5
 pandas==1.1.5
