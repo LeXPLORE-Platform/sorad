@@ -4,9 +4,12 @@ import math
 import netCDF4
 import numpy as np
 import pandas as pd
+import seaborn as sns
 import matplotlib.pyplot as plt
 from datetime import datetime, timedelta, timezone
-from monda.sorad import access, plots, qc
+from monda.sorad import access, plots
+import monda.sorad.qc.sorad_qc as qc
+from functions import unpack_response, time_wavelength_qa
 from general.functions import GenericInstrument
 
 
@@ -31,54 +34,100 @@ class SoRad(GenericInstrument):
         }
         self.variables = {
             'time': {'var_name': 'time', 'dim': ('time',), 'unit': 'seconds since 1970-01-01 00:00:00', 'long_name': 'time'},
-            'downirr': {'var_name': 'downirr', 'dim': ('wavelength', 'time',), 'unit': 'W/(m2*nm)', 'longname': 'Downwelling irradiance'},
-            'downrad': {'var_name': 'downrad', 'dim': ('wavelength', 'time',), 'unit': 'W/(m2*nm*sr)', 'longname': 'Downwelling radiance'},
-            'uprad': {'var_name': 'uprad', 'dim': ('wavelength', 'time',), 'unit': 'W/(m2*nm*sr)', 'longname': 'Upwelling radiance'},
-            'rsr': {'var_name': 'rsr', 'dim': ('wavelength', 'time',), 'unit': '1/sr', 'longname': 'Remote sensing reflectance'},
-            'ld': {'var_name': 'ld', 'dim': ('time',), 'unit': 'LdS = 0, LdP = 1', 'longname': 'Ld selected sensor'},
-            'lu': {'var_name': 'lu', 'dim': ('time',), 'unit': 'LuS = 0, LuP = 1', 'longname': 'Lu selected sensor'},
-            'ed': {'var_name': 'ed', 'dim': ('time',), 'unit': 'EdF = 0, EdA = 1', 'longname': 'Ed selected sensor'},
-
+            'wavelength': {'var_name': 'wavelength', 'dim': ('wavelength',), 'unit': 'nm', 'long_name': 'wavelength'},
+            'lat': {'var_name': 'lat', 'dim': ('time',), 'unit': 'deg', 'long_name': 'Latitude'},
+            'lng': {'var_name': 'lng', 'dim': ('time',), 'unit': 'deg', 'long_name': 'Longitude'},
+            'gps_speed': {'var_name': 'gps_speed', 'dim': ('time',), 'unit': 'm/s', 'long_name': 'Speed from GPS'},
+            'tilt_avg': {'var_name': 'tilt_avg', 'dim': ('time',), 'unit': 'deg', 'long_name': 'Average sensor tilt'},
+            'tilt_std': {'var_name': 'tilt_std', 'dim': ('time',), 'unit': 'deg', 'long_name': 'Standard deviation of sensor tilt'},
+            'rel_view_az': {'var_name': 'rel_view_az', 'dim': ('time',), 'unit': '', 'long_name': 'rel_view_az'},
+            'rrs': {'var_name': 'rrs', 'dim': ('wavelength', 'time',), 'unit': 'sr-1', 'long_name': 'Remote sensing reflectance'},
+            'lt': {'var_name': 'lt', 'dim': ('wavelength', 'time',), 'unit': 'mW m-2 sr-1 nm-1', 'long_name': 'Lt'},
+            'ls': {'var_name': 'ls', 'dim': ('wavelength', 'time',), 'unit': 'mW m-2 sr-1 nm-1', 'long_name': 'Ls'},
+            'ed': {'var_name': 'ed', 'dim': ('wavelength', 'time',), 'unit': 'mW m-2 nm-1', 'long_name': 'Ed'},
+            'rrs_qual': {'var_name': 'rrs_qual', 'dim': ('wavelength', 'time',), 'unit': '0 = nothing to report, 1 = more investigation', 'long_name': 'rrs_qual'},
+            'lt_qual': {'var_name': 'lt_qual', 'dim': ('wavelength', 'time',), 'unit': '0 = nothing to report, 1 = more investigation', 'long_name': 'lt_qual'},
+            'ls_qual': {'var_name': 'ls_qual', 'dim': ('wavelength', 'time',), 'unit': '0 = nothing to report, 1 = more investigation', 'long_name': 'ls_qual'},
+            'ed_qual': {'var_name': 'ed_qual', 'dim': ('wavelength', 'time',), 'unit': '0 = nothing to report, 1 = more investigation', 'long_name': 'ed_qual'},
         }
 
-    def read_data(self, start_date, end_date):
-        self.log.info("Reading data from {} to {}".format(start_date, end_date), 1)
+    def read_data(self, start_date, end_date, rrsalgorithm, plot=False):
+        self.log.info("Reading data from PML Geoserver {} to {}".format(start_date, end_date), 1)
         try:
-            print("Reading Data")
-
-            # choose 3c or fp as algorithm source in the layer name below
             response = access.get_wfs(platform=self.general_attributes["platform_id"],
                                       timewindow=(start_date, end_date),
-                                      layer='rsg:sorad_public_view_3c_full',
+                                      layer='rsg:sorad_public_view_{}_full'.format(rrsalgorithm),
                                       bbox=None)
+            self.log.info("{} feature received".format(response['length']), 2)
+            if response['length'] == 0:
+                return False
 
-            print(response['result'][0].keys())  # show all available fields
+            file_id = f"{start_date.strftime('%Y-%m-%d')}_{rrsalgorithm.upper()}"
 
-            time = [response['result'][i]['time'] for i in range(len(response['result']))]
-            lat = np.array([response['result'][i]['lat'] for i in range(len(response['result']))])
-            lon = np.array([response['result'][i]['lon'] for i in range(len(response['result']))])
-            rel_view_az = np.array([response['result'][i]['rel_view_az'] for i in range(len(response['result']))])
-            sample_uuid = np.array([response['result'][i]['sample_uuid'] for i in range(len(response['result']))])
-            platform_id = np.array([response['result'][i]['platform_id'] for i in range(len(response['result']))])
-            platform_uuid = np.array([response['result'][i]['platform_uuid'] for i in range(len(response['result']))])
-            gps_speed = np.array([response['result'][i]['id'] for i in range(len(response['result']))])
-            tilt_avg = np.array([response['result'][i]['tilt_avg'] for i in range(len(response['result']))])
-            tilt_std = np.array([response['result'][i]['tilt_std'] for i in range(len(response['result']))])
+            wl_output = np.arange(300, 1001, 1)
+            rrswl, time, lat, lon, rel_view_az, \
+                ed, ls, lt, rrs, \
+                sample_uuids, platform_ids, platform_uuids, \
+                gps_speeds, tilt_avgs, tilt_stds = unpack_response(response, rrsalgorithm, wl_output)
 
-            # define common wavelength grid for (ir)radiance data (these are provided at their native, sensor-specific resolution
-            wl_out = np.arange(300, 1001, 1)
-            ed = access.get_l1spectra(response, 'ed_',
-                                      wl_out)  # # irradiance spectra in 2D matrix format: rows time index, columns wavelength
-            ls = access.get_l1spectra(response, 'ls_', wl_out)
-            lt = access.get_l1spectra(response, 'lt_', wl_out)
+            self.log.info("Applying manufacturer recommended quality assurance", 2)
 
-            rrswl = np.arange(response['result'][0]['c3_wl_grid'][0], response['result'][0]['c3_wl_grid'][1],
-                              response['result'][0]['c3_wl_grid'][2])  # reconstruct wavelength grid for Rrs
-            rrs = np.array([response['result'][i]['c3_rrs'][:] for i in
-                            range(len(response['result']))])  # 2D matrix format: rows time index, columns wavelength
+            q_lt_ed = qc.qc_lt_ed_filter(ed, lt, time, wl_output, threshold=0.020)  # lt/Ed ratio (glint) filtering
+            q_ed = qc.qc_ed_filter(ed, min_ed_threshold=500)  # filters on ed and ls anomalies
+            q_ls = qc.qc_ls_filter(ls, wl_output, threshold=1)
+            q_rad = qc.combined_filter(qc.combined_filter(q_lt_ed, q_ed), q_ls)  # combined `radiometric' qc mask
 
-            print(rrs)
+            # Step (ii)  addtional qc metrics that apply to Rrs spectrum
+            q_ss = qc.qc_SS_NIR_filter(rrswl, rrs, upperthreshold=3, lowerthreshold=0.5)  # similarity spectrum
+            q_maxrange = qc.qc_rrs_maxrange(rrs, upperthreshold=0.1,
+                                            lowerthreshold=0.00)  # filters on max and min rrs
+            q_min = qc.qc_rrs_min(rrs, rrswl)
 
+            # (3c) algorithmic qc filters specfic to 3C (rmsd or termination at rho bounds)
+            if rrsalgorithm == '3c':
+                rmsd_3c = np.array([response['result'][i]['c3_rmsd'] for i in
+                                    range(len(response['result']))])  # rmsd values used in 3C residual filter
+                rho_ds = np.array(
+                    [response['result'][i]['c3_rho_ds'] for i in range(len(response['result']))])  # rho factors
+                rho_dd = np.array([response['result'][i]['c3_rho_dd'] for i in range(len(response['result']))])
+                rho_s = np.array([response['result'][i]['c3_rho_s'] for i in range(len(response['result']))])
+                q_rho = qc.qc_3c_rho_filter(rho_ds, rho_dd, rho_s, upperbound=0.1)
+                q_rad_resid = qc.qc_3cresidual(q_rad, rmsd_3c, tol=1.5)
+                q_rad_3c = qc.combined_filter(q_rho, q_rad_resid)
+
+            if rrsalgorithm == '3c':
+                q_rad_rrs = qc.combined_filter(q_rad_3c, qc.combined_filter(q_min, (qc.combined_filter(q_ss,
+                                                                                                       q_maxrange))))  # recommended rrs qc mask for 3C method (combines step (i), (ii) and (iii) QC)
+            elif rrsalgorithm == 'fp':
+                q_rad_rrs = qc.combined_filter(q_rad,
+                                               qc.combined_filter(q_min, (qc.combined_filter(q_ss, q_maxrange))))
+
+            if plots:
+                plots.plot_ed_ls_lt(ed, ls, lt, time, wl_output, file_id, "plots")
+                if rrsalgorithm == 'fp':
+                    plots.plot_rrs_qc_fp(rrs, time, rrswl, q_rad, q_rad_rrs, file_id, "plots")
+                elif rrsalgorithm == '3c':
+                    plots.plot_rrs_qc_3c(rrs, time, rrswl, q_rad, q_rad_3c, q_rad_rrs, file_id, "plots")
+
+            rrs_qual = time_wavelength_qa(len(wl_output), q_rad_rrs).T
+            rad_qual = time_wavelength_qa(len(wl_output), q_rad).T
+
+            self.data["time"] = np.array(time)
+            self.data["wavelength"] = np.array(wl_output)
+            self.data["lat"] = np.array(lat)
+            self.data["lng"] = np.array(lon)
+            self.data["gps_speed"] = np.array(gps_speeds)
+            self.data["tilt_avg"] = np.array(tilt_avgs)
+            self.data["tilt_std"] = np.array(tilt_stds)
+            self.data["rel_view_az"] = np.array(rel_view_az)
+            self.data["rrs"] = rrs.T
+            self.data["lt"] = lt.T
+            self.data["ls"] = ls.T
+            self.data["ed"] = ed.T
+            self.data["rrs_qual"] = rrs_qual
+            self.data["lt_qual"] = rad_qual
+            self.data["ls_qual"] = rad_qual
+            self.data["ed_qual"] = rad_qual
         except Exception as e:
             self.log.info("Failed to read data.", indent=1)
             raise e

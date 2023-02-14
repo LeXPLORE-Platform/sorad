@@ -337,3 +337,18 @@ tags
 .renku.lock
 .renku/tmp
 .renku/cache
+
+# Logs
+
+scripts/logs/*
+!scripts/logs/.gitkeep
+
+# Data
+
+data/*
+!data/.gitkeep
+!data/README.md
+
+# Plots
+
+plots
