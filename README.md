@@ -19,6 +19,8 @@ Include here a citation for the data such that other can use your data and cite 
 ***
 SoRad Station
 
+https://inflective-toucan-1852.dataplicity.io/status
+
 Operation of radiometers for reflectance measurements, referenced by GPS location and time, and optionally including control of a stepper motor to control viewing geometry.
 
 runs on a Raspberry Pi 3 Model B+

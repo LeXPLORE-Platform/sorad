@@ -26,7 +26,7 @@ class SoRad(GenericInstrument):
             "title": "LéXPLORE SoRad Station",
             "latitude": 47.5,
             "longitude": 6.67,
-            "platform_id": "PML_SR004",
+            "platform_id": "PML_SR007",
         }
         self.dimensions = {
             'time': {'dim_name': 'time', 'dim_size': None},
